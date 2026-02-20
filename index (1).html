@@ -1,0 +1,403 @@
+<meta name='viewport' content='width=device-width, initial-scale=1'/><!DOCTYPE html>
+<html lang="en">
+<head>
+    <meta charset="UTF-8">
+    <meta name="viewport" content="width=device-width, initial-scale=1.0">
+    <title>J.A.R.V.I.S. Core Interface</title>
+    <style>
+        :root {
+            --glow-cyan: #00f2ff;
+            --glow-violet: #bc13fe;
+            --glow-yellow: #ffcc00;
+            --glow-red: #ff3131;
+            --bg-dark: #050505;
+            --glass: rgba(0, 242, 255, 0.05);
+        }
+
+        body, html {
+            margin: 0;
+            padding: 0;
+            width: 100%;
+            height: 100%;
+            background: var(--bg-dark);
+            color: var(--glow-cyan);
+            font-family: 'Segoe UI', Roboto, Helvetica, Arial, sans-serif;
+            overflow: hidden;
+            display: flex;
+            justify-content: center;
+            align-items: center;
+            perspective: 1000px;
+        }
+
+        /* --- UI Layers --- */
+        #ui-container {
+            position: relative;
+            width: 100vw;
+            height: 100vh;
+            display: flex;
+            justify-content: center;
+            align-items: center;
+            transform-style: preserve-3d;
+        }
+
+        /* --- Central Orb & Rings --- */
+        canvas#core-canvas {
+            position: absolute;
+            z-index: 1;
+            filter: drop-shadow(0 0 20px rgba(0, 242, 255, 0.5));
+        }
+
+        /* --- Floating Panels --- */
+        .panel {
+            position: absolute;
+            background: var(--glass);
+            border: 1px solid rgba(0, 242, 255, 0.2);
+            backdrop-filter: blur(10px);
+            padding: 15px;
+            border-radius: 4px;
+            font-size: 10px;
+            text-transform: uppercase;
+            letter-spacing: 1px;
+            pointer-events: none;
+            transition: border 0.3s ease, color 0.3s ease;
+        }
+
+        .panel-header {
+            border-bottom: 1px solid rgba(0, 242, 255, 0.3);
+            margin-bottom: 10px;
+            padding-bottom: 5px;
+            font-weight: bold;
+            display: flex;
+            justify-content: space-between;
+        }
+
+        #panel-left { left: 5%; transform: rotateY(25deg); width: 200px; }
+        #panel-right { right: 5%; transform: rotateY(-25deg); width: 220px; }
+        #panel-bottom { bottom: 5%; width: 400px; height: 100px; }
+
+        .status-bar {
+            height: 4px;
+            background: rgba(255,255,255,0.1);
+            margin-top: 5px;
+            position: relative;
+            overflow: hidden;
+        }
+
+        .status-fill {
+            height: 100%;
+            background: var(--glow-cyan);
+            width: 0%;
+            transition: width 0.5s ease;
+        }
+
+        /* --- Console & Controls --- */
+        #console {
+            position: absolute;
+            top: 5%;
+            left: 50%;
+            transform: translateX(-50%);
+            text-align: center;
+            font-size: 14px;
+            text-shadow: 0 0 10px var(--glow-cyan);
+        }
+
+        .btn-voice {
+            position: absolute;
+            bottom: 20px;
+            background: none;
+            border: 2px solid var(--glow-cyan);
+            color: var(--glow-cyan);
+            padding: 10px 20px;
+            cursor: pointer;
+            text-transform: uppercase;
+            font-weight: bold;
+            transition: 0.3s;
+            z-index: 10;
+        }
+
+        .btn-voice:hover {
+            background: var(--glow-cyan);
+            color: black;
+            box-shadow: 0 0 20px var(--glow-cyan);
+        }
+
+        /* Alert States */
+        .critical { border-color: var(--glow-red) !important; color: var(--glow-red) !important; }
+        .warning { border-color: var(--glow-yellow) !important; color: var(--glow-yellow) !important; }
+    </style>
+</head>
+<body>
+
+<div id="ui-container">
+    <div id="console">SYSTEM READY // STANDBY</div>
+    
+    <canvas id="core-canvas"></canvas>
+
+    <div id="panel-left" class="panel">
+        <div class="panel-header"><span>Core Metrics</span><span id="metric-cpu">0%</span></div>
+        <div>Logic Processing</div>
+        <div class="status-bar"><div id="bar-cpu" class="status-fill"></div></div>
+        <div style="margin-top:10px">Neural Uplink</div>
+        <div class="status-bar"><div id="bar-mem" class="status-fill"></div></div>
+    </div>
+
+    <div id="panel-right" class="panel">
+        <div class="panel-header">Environment Data</div>
+        <div id="data-stream">Initializing...</div>
+    </div>
+
+    <div id="panel-bottom" class="panel">
+        <div class="panel-header">Real-time Waveform</div>
+        <canvas id="graph-canvas" width="370" height="60"></canvas>
+    </div>
+
+    <button class="btn-voice" onclick="VoiceEngine.startListening()">Activate Voice Command</button>
+</div>
+
+<script>
+/**
+ * SIMULATION DISCLAIMER: 
+ * Yeh interface purely front-end hai. Real-time CPU ya hardware metrics ke liye 
+ * Node.js ya Native Bridge API ki zaroorat hoti hai.
+ */
+
+// --- 1. State Manager ---
+const StateManager = {
+    mode: 'idle', // idle, active, processing, error
+    complexity: 'low', // low, medium, high
+    health: 'normal', // normal, warning, critical
+    
+    updateState(newMode, newComp = 'low') {
+        this.mode = newMode;
+        this.complexity = newComp;
+        document.getElementById('console').innerText = `SYSTEM ${newMode.toUpperCase()} // LVL: ${newComp.toUpperCase()}`;
+        PanelEngine.updateAlertStyles();
+    }
+};
+
+// --- 2. Audio Engine (Synthesizer Tones) ---
+const AudioEngine = {
+    ctx: new (window.AudioContext || window.webkitAudioContext)(),
+    playTone(freq, type = 'sine', duration = 0.1) {
+        const osc = this.ctx.createOscillator();
+        const gain = this.ctx.createGain();
+        osc.type = type;
+        osc.frequency.setValueAtTime(freq, this.ctx.currentTime);
+        gain.gain.setValueAtTime(0.1, this.ctx.currentTime);
+        gain.gain.exponentialRampToValueAtTime(0.001, this.ctx.currentTime + duration);
+        osc.connect(gain);
+        gain.connect(this.ctx.destination);
+        osc.start();
+        osc.stop(this.ctx.currentTime + duration);
+    }
+};
+
+// --- 3. Orb & Ring Engine (Canvas Core) ---
+const OrbEngine = {
+    canvas: document.getElementById('core-canvas'),
+    ctx: null,
+    angle: 0,
+    
+    init() {
+        this.ctx = this.canvas.getContext('2d');
+        window.addEventListener('resize', () => this.resize());
+        this.resize();
+        this.animate();
+    },
+
+    resize() {
+        this.canvas.width = window.innerWidth;
+        this.canvas.height = window.innerHeight;
+    },
+
+    drawRing(radius, speed, width, dash = []) {
+        const ctx = this.ctx;
+        const cx = this.canvas.width / 2;
+        const cy = this.canvas.height / 2;
+        
+        ctx.save();
+        ctx.translate(cx, cy);
+        ctx.rotate(this.angle * speed);
+        ctx.beginPath();
+        ctx.arc(0, 0, radius, 0, Math.PI * 2);
+        ctx.setLineDash(dash);
+        ctx.lineWidth = width;
+        
+        // Color mapping based on complexity
+        let color = 'rgba(0, 242, 255, 0.5)';
+        if(StateManager.complexity === 'medium') color = 'rgba(188, 19, 254, 0.5)';
+        if(StateManager.complexity === 'high') color = 'rgba(255, 204, 0, 0.5)';
+        
+        ctx.strokeStyle = color;
+        ctx.stroke();
+        ctx.restore();
+    },
+
+    drawOrb() {
+        const ctx = this.ctx;
+        const cx = this.canvas.width / 2;
+        const cy = this.canvas.height / 2;
+        const pulse = Math.sin(Date.now() / 1000 * (StateManager.mode === 'processing' ? 5 : 1)) * 10;
+        const radius = (this.canvas.height * 0.15) + pulse;
+
+        const grad = ctx.createRadialGradient(cx, cy, 0, cx, cy, radius);
+        let c1 = '#00f2ff', c2 = 'rgba(0, 242, 255, 0)';
+        
+        if(StateManager.mode === 'processing') {
+            c1 = '#bc13fe';
+        } else if (StateManager.health === 'critical') {
+            c1 = '#ff3131';
+        }
+
+        grad.addColorStop(0, c1);
+        grad.addColorStop(1, c2);
+
+        ctx.fillStyle = grad;
+        ctx.beginPath();
+        ctx.arc(cx, cy, radius, 0, Math.PI * 2);
+        ctx.fill();
+    },
+
+    animate() {
+        this.ctx.clearRect(0, 0, this.canvas.width, this.canvas.height);
+        this.angle += 0.01;
+        
+        const mult = StateManager.complexity === 'high' ? 3 : (StateManager.complexity === 'medium' ? 1.5 : 1);
+        
+        this.drawRing(220, 0.5 * mult, 2, [20, 10]);
+        this.drawRing(240, -0.3 * mult, 1, [5, 15]);
+        this.drawRing(260, 0.2 * mult, 5, [2, 40]);
+        
+        this.drawOrb();
+        requestAnimationFrame(() => this.animate());
+    }
+};
+
+// --- 4. Graph Engine ---
+const GraphEngine = {
+    canvas: document.getElementById('graph-canvas'),
+    points: Array(40).fill(30),
+    
+    init() {
+        this.ctx = this.canvas.getContext('2d');
+        this.update();
+    },
+
+    update() {
+        this.points.shift();
+        const noise = Math.random() * 20;
+        const val = StateManager.mode === 'processing' ? 10 + Math.random() * 40 : 25 + noise;
+        this.points.push(val);
+        
+        this.draw();
+        setTimeout(() => this.update(), 100);
+    },
+
+    draw() {
+        const ctx = this.ctx;
+        ctx.clearRect(0, 0, this.canvas.width, this.canvas.height);
+        ctx.beginPath();
+        ctx.moveTo(0, this.points[0]);
+        ctx.strokeStyle = StateManager.health === 'normal' ? '#00f2ff' : '#ff3131';
+        ctx.lineWidth = 2;
+
+        for(let i=1; i<this.points.length; i++) {
+            ctx.lineTo(i * 10, this.points[i]);
+        }
+        ctx.stroke();
+    }
+};
+
+// --- 5. Panel & Data Engine ---
+const PanelEngine = {
+    update() {
+        const cpu = Math.floor(Math.random() * 100);
+        const mem = Math.floor(Math.random() * 100);
+        
+        document.getElementById('metric-cpu').innerText = cpu + '%';
+        document.getElementById('bar-cpu').style.width = cpu + '%';
+        document.getElementById('bar-mem').style.width = mem + '%';
+
+        const logs = ["Syncing protocol...", "Scanning sectors...", "Link stable", "Encrypted..."];
+        document.getElementById('data-stream').innerHTML = logs[Math.floor(Math.random()*logs.length)] + "<br/>" + (Math.random()*1000).toFixed(4);
+
+        if(cpu > 90) StateManager.health = 'critical';
+        else if(cpu > 70) StateManager.health = 'warning';
+        else StateManager.health = 'normal';
+    },
+
+    updateAlertStyles() {
+        const panels = document.querySelectorAll('.panel');
+        panels.forEach(p => {
+            p.classList.remove('warning', 'critical');
+            if(StateManager.health !== 'normal') p.classList.add(StateManager.health);
+        });
+    }
+};
+
+// --- 6. Voice Engine (Web Speech API) ---
+const VoiceEngine = {
+    recognition: null,
+    synth: window.speechSynthesis,
+
+    init() {
+        const SpeechRecognition = window.SpeechRecognition || window.webkitSpeechRecognition;
+        if(SpeechRecognition) {
+            this.recognition = new SpeechRecognition();
+            this.recognition.onresult = (event) => {
+                const command = event.results[0][0].transcript.toLowerCase();
+                this.handleCommand(command);
+            };
+        }
+    },
+
+    startListening() {
+        if(!this.recognition) return alert("Speech Recognition not supported.");
+        AudioEngine.playTone(800, 'square', 0.05);
+        this.recognition.start();
+        StateManager.updateState('active');
+    },
+
+    handleCommand(cmd) {
+        console.log("Command:", cmd);
+        if(cmd.includes("status")) {
+            this.speak("All systems are functioning within normal parameters.");
+            StateManager.updateState('processing', 'medium');
+        } else if(cmd.includes("power")) {
+            this.speak("Rerouting emergency power to primary core.");
+            StateManager.updateState('processing', 'high');
+        } else {
+            this.speak("Command recognized, but protocol is restricted.");
+        }
+        setTimeout(() => StateManager.updateState('idle', 'low'), 5000);
+    },
+
+    speak(text) {
+        const utterance = new SpeechSynthesisUtterance(text);
+        const voices = this.synth.getVoices();
+        // Try to find a British male voice
+        utterance.voice = voices.find(v => v.name.includes('Google UK English Male')) || voices[0];
+        utterance.pitch = 0.9;
+        utterance.rate = 1;
+        this.synth.speak(utterance);
+    }
+};
+
+// --- Initialization ---
+window.onload = () => {
+    OrbEngine.init();
+    GraphEngine.init();
+    VoiceEngine.init();
+    
+    setInterval(() => PanelEngine.update(), 2000);
+    
+    // Initial Greeting
+    setTimeout(() => {
+        AudioEngine.playTone(440, 'sine', 0.2);
+        StateManager.updateState('idle');
+    }, 1000);
+};
+</script>
+
+</body>
+</html>
